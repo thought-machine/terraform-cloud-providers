@@ -138,5 +138,5 @@ module "kafka" {
   kafka_init_sasl_scram_password = local.kafka_init_sasl_scram_password
   dependency                     = module.eks.is_ready
   kafka_mode                     = var.kafka_mode
-  kafka_version                  = "3.9.0"
+  kafka_version                  = "4.2.0"
 }

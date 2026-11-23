@@ -48,7 +48,7 @@ resource "helm_release" "strimzi" {
   chart            = "strimzi-kafka-operator"
   namespace        = local.kafka_namespace
   create_namespace = true
-  version          = "0.45.1" # Strimzi 0.45 is the last minor Strimzi version with support for ZooKeeper
+  version          = "1.3.0"
   set = [
     {
       name  = "replicas"
@@ -61,45 +61,78 @@ resource "helm_release" "strimzi" {
   ]
 }
 
-resource "kubectl_manifest" "kafka_nodepool" {
+resource "kubectl_manifest" "kafka_nodepool_controller" {
   depends_on = [helm_release.strimzi]
   yaml_body  = <<-EOF
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
 metadata:
-  name: pool
+  name: controller
   namespace: ${local.kafka_namespace}
   labels:
     strimzi.io/cluster: ${local.kafka_name}
 spec:
-  replicas: 3
+  replicas: ${var.kafka_controller_replicas}
+  roles:
+    - controller
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: 10Gi
+        deleteClaim: true
+        kraftMetadata: shared
+  template:
+    pod:
+      priorityClassName: "platform-support"
+EOF
+}
+
+resource "kubectl_manifest" "kafka_nodepool_broker" {
+  depends_on = [helm_release.strimzi]
+  yaml_body  = <<-EOF
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: broker
+  namespace: ${local.kafka_namespace}
+  labels:
+    strimzi.io/cluster: ${local.kafka_name}
+spec:
+  replicas: ${var.kafka_broker_replicas}
   roles:
     - broker
   storage:
-    type: persistent-claim
-    size: 30Gi
-    deleteClaim: true
-    kraftMetadata: shared
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: 30Gi
+        deleteClaim: true
+        kraftMetadata: shared
+  template:
+    pod:
+      priorityClassName: "platform-support"
 EOF
 }
 
 resource "kubectl_manifest" "kafka_cluster" {
   depends_on = [
-    kubectl_manifest.kafka_nodepool,
+    kubectl_manifest.kafka_nodepool_controller,
+    kubectl_manifest.kafka_nodepool_broker,
     kubectl_manifest.kafka_broker_cert
   ]
   yaml_body = <<-EOF
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: Kafka
 metadata:
   name: ${local.kafka_name}
   namespace: ${local.kafka_namespace}
-  annotations:
-    strimzi.io/node-pools: enabled
 spec:
   kafka:
     version: ${var.kafka_version}
-    replicas: ${var.kafka_broker_replicas}
+    metadataVersion: ${var.kafka_metadata_version}
     template:
       pod:
         priorityClassName: "platform-support"
@@ -220,16 +253,6 @@ spec:
   clientsCa:
     generateCertificateAuthority: false
 
-  zookeeper:
-    replicas: 3
-    storage:
-      type: persistent-claim
-      size: 20Gi
-      deleteClaim: true
-    template:
-      pod:
-        priorityClassName: "platform-support"
-
   entityOperator:
     topicOperator: {}
     userOperator: {}
@@ -261,7 +284,7 @@ resource "time_sleep" "kafka_init_user_wait" {
 resource "kubectl_manifest" "kafka_init_user" {
   depends_on = [time_sleep.kafka_init_user_wait]
   yaml_body = <<-EOF
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
   name: ${local.kafka_init_username}
@@ -279,7 +302,7 @@ spec:
 resource "kubectl_manifest" "kafka_acl_cleanup_user" {
   count     = var.kafka_mode == "mtls" ? 1 : 0
   yaml_body = <<-EOF
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
   name: vault-kafka-acl-cleanup
@@ -321,6 +344,9 @@ spec:
   isCA: true
   commonName: Kafka Self-Signed Root CA
   secretName: kafka-root-ca-tls # contains ca.crt, tls.crt, tls.key
+  privateKey:
+    algorithm: RSA
+    encoding: PKCS8 # Kafka's PEM keystore loader only accepts PKCS#8 keys
   issuerRef:
     name: kafka-root-ca-issuer
     kind: Issuer
@@ -344,7 +370,7 @@ EOF
 
 # Usable Kafka Broker Certificate
 resource "kubectl_manifest" "kafka_broker_cert" {
-  depends_on = [kubectl_manifest.kafka_root_ca_issuer]
+  depends_on = [kubectl_manifest.kafka_ca_issuer]
   yaml_body  = <<-EOF
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -353,6 +379,9 @@ metadata:
   namespace: ${local.kafka_namespace}
 spec:
   secretName: ${local.kafka_broker_cert}
+  privateKey:
+    algorithm: RSA
+    encoding: PKCS8 # Kafka's PEM keystore loader only accepts PKCS#8 keys
   issuerRef:
     name: kafka-ca-issuer
     kind: Issuer

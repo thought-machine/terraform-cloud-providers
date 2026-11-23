@@ -8,10 +8,21 @@ variable "project_domain" {
 
 variable "kafka_version" {
   type    = string
-  default = "3.9.0"
+  default = "4.2.0"
+}
+
+variable "kafka_metadata_version" {
+  type        = string
+  default     = "4.2-IV1"
+  description = "KRaft metadata version; must match kafka_version (4.2-IV1 is the latest production metadata version for Kafka 4.2)."
 }
 
 variable "kafka_broker_replicas" {
+  type    = number
+  default = 3
+}
+
+variable "kafka_controller_replicas" {
   type    = number
   default = 3
 }
