@@ -1,5 +1,6 @@
 locals {
   rds_name = "${var.project}-rds"
+  postgres_major_version = split(".", var.postgres_version)[0]
 }
 
 module "aurora_postgresql_v2" {
@@ -39,7 +40,7 @@ module "aurora_postgresql_v2" {
 
 resource "aws_rds_cluster_parameter_group" "pg" {
   name        = local.rds_name
-  family      = "aurora-postgresql16"
+  family      = "aurora-postgresql${local.postgres_major_version}"
   description = "Aurora cluster parameter group for pg_stat_statements"
   parameter {
     name         = "shared_preload_libraries"
